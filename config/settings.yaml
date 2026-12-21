@@ -6,6 +6,8 @@ random_seed: 42
 metric:
   primary: pr_auc            # works well when the "yes" answer is rare
   show_claimed_metric: true  # the originally claimed metric always stays visible
+  claim_tolerance: 0.01      # reproduction gate: minimum tolerance (the floor); starting value
+  claim_seeds: 2             # reproduction gate: retrain this many times with different seeds to measure the spread
 
 thresholds:                  # starting values, fixed before the benchmark runs
   major_points: 10           # a drop of 10 points or more is major
@@ -24,7 +26,10 @@ budget:
   sweep_levels: [0.25, 0.40, 0.60, 1.00]
 
 cost:
-  calibration_rows: 2000     # rows used to time a small sample run of the user's pipeline
+  sample_fractions: [0.05, 0.10, 0.20]  # share of the rows timed to fit the scaling curve for time estimates
+
+stats:
+  min_positive_rows: 200     # untouched final slice only if it keeps at least this many "yes" rows (starting value)
 
 checks:
   enabled:

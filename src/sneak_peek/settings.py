@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "settings.yaml"
 
@@ -15,6 +15,8 @@ DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "settings.yaml"
 class MetricSettings(BaseModel):
     primary: str = "pr_auc"
     show_claimed_metric: bool = True
+    claim_tolerance: float = Field(0.01, ge=0)
+    claim_seeds: int = Field(2, ge=2)
 
 
 class ThresholdSettings(BaseModel):
@@ -49,7 +51,22 @@ class BudgetSettings(BaseModel):
 
 
 class CostSettings(BaseModel):
-    calibration_rows: int = Field(2000, gt=0)
+    sample_fractions: list[float] = [0.05, 0.10, 0.20]
+
+    @field_validator("sample_fractions")
+    @classmethod
+    def _valid_fractions(cls, value: list[float]) -> list[float]:
+        if len(value) < 2:
+            raise ValueError("sample_fractions needs at least 2 values to fit a curve")
+        if any(not 0 < f < 1 for f in value):
+            raise ValueError("every sample fraction must be between 0 and 1")
+        if value != sorted(set(value)):
+            raise ValueError("sample_fractions must be increasing, with no repeats")
+        return value
+
+
+class StatsSettings(BaseModel):
+    min_positive_rows: int = Field(200, gt=0)
 
 
 class ChecksSettings(BaseModel):
@@ -83,6 +100,7 @@ class Settings(BaseModel):
     bootstrap: BootstrapSettings = BootstrapSettings()
     budget: BudgetSettings = BudgetSettings()
     cost: CostSettings = CostSettings()
+    stats: StatsSettings = StatsSettings()
     checks: ChecksSettings
     llm: LLMSettings = LLMSettings()
     paths: PathSettings = PathSettings()
