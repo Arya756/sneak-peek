@@ -24,6 +24,13 @@ budget:
   seconds: null              # used when mode is seconds
   reserve_for_final_refit: true
   sweep_levels: [0.25, 0.40, 0.60, 1.00]
+  presets:                   # named time limits, each a share of the total estimated time
+    quick: 0.25
+    standard: 0.40
+    thorough: 0.60
+    full: 1.00
+  default_preset: standard   # starting default; the Track A results set the recommended one
+  auto_full_below_seconds: 30  # if the estimated total time of all checks is below this, run "full" without asking
 
 cost:
   sample_fractions: [0.05, 0.10, 0.20]  # share of the rows timed to fit the scaling curve for time estimates
@@ -46,7 +53,9 @@ checks:
   repeated_rows:
     near_duplicate_tolerance: 0.0
   shuffled_answers:
-    n_shuffles: 20           # starting value
+    n_shuffles: 10           # starting value (allowed range 5 to 10)
+    early_stop_after: 5      # stop early if the first shuffled scores are all near the always-guess score; null = never
+    max_rows: null           # cap for the subsample used on large data; chosen in the shuffled-answers issue
   whole_group_holdout:
     holdout_fraction: 0.2
   time_split:
