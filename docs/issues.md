@@ -1063,3 +1063,1037 @@ Hand-made reports with known outcomes get the expected detection, diagnosis, fal
 ## PRD reference
 
 Proposed Solution > How we will test it (what we measure)
+
+---
+
+# #18: [18/51] Check 1: One-column test
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/18
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We establish the shared `Check` base class, `CheckResult` schema, and check registry matching `config/settings.yaml`, and implement Check 1 (One-column test) to score how well each feature alone predicts the target on training rows. Because a legitimate feature can be strongly predictive and multi-column leaks can be missed, its findings are surfaced strictly as "looks suspicious" hints.
+
+## Why this matters
+
+This is the cheapest check and usually the first one the agent runs. In the PRD's worked example it exposes the leaking column in one second, before any retraining. It is only a hint: a column can be strong for good reasons, and a leak spread over several columns can be missed, so the result is worded as "looks suspicious" and never as "sure about".
+
+## What we are building
+
+Shared base (used by all checks):
+
+- Check base class with name, cost_class (low, medium, high), can_support_leak_claim, needs (which bundle inputs it requires), estimate_cost(bundle, state) and run(bundle, state, settings).
+- CheckResult with status (ok, skipped for missing inputs, not run), evidence tier (sure about, looks suspicious, effect on the score), summary, score change and chance range, estimated cost, real seconds and AI seconds.
+- A registry listing the checks, with names matching checks.enabled in settings.
+
+One-column test:
+
+- For each column alone, measure how well it predicts the answer on training rows (AUC or mutual information).
+- Report the strongest columns. The suspicion level comes from checks.one_column_test.suspicion_level in settings. Choose its starting value here and write it into config/settings.yaml.
+- Handle categories, missing values and very many columns (sample or cap).
+- State in the result that a leak spread over several columns can be missed.
+- Skip with "not enough information" if raw data or the answer column is missing.
+
+## Checklist
+
+- [ ] Add the Check base class, CheckResult and the registry
+- [ ] Implement the one-column test and its estimate_cost
+- [ ] Choose the starting suspicion level and put it in config/settings.yaml
+- [ ] Test that a planted strong leak is flagged
+- [ ] Test that a legitimately strong column is flagged but worded as a hint only
+- [ ] Test that a hidden column name (col_17) behaves the same
+- [ ] Test skipping when inputs are missing
+- [ ] Test that the registry names match checks.enabled
+
+## Files and folders
+
+- `src/sneak_peek/checks/__init__.py` (will be created)
+- `src/sneak_peek/checks/base.py` (will be created)
+- `src/sneak_peek/checks/one_column_test.py` (will be created)
+- `tests/test_check_one_column.py` (will be created)
+- `config/settings.yaml` (updated: suspicion level)
+
+## Done when
+
+A planted strong leak is flagged and a clean case is not. A legitimately strong column is flagged but worded as a hint. The result tier is never "sure about". The base class and registry are in place for the other checks.
+
+## Not in this issue
+
+- The other seven checks ([19/51] Check 2: Repeated-rows check #19 to [25/51] Check 8: Prepare-inside-the-split check #25).
+- Deciding when the word "leak" may be used ([27/51] Decision rules: when are we allowed to say 'leak'? #27).
+
+## Depends on and unlocks
+
+**Depends on:** #5, #6, #12 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 1)
+
+---
+
+# #19: [19/51] Check 2: Repeated-rows check
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/19
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 2 (Repeated-rows check) using fast hashing or blocking to find exact and near-duplicate rows shared between the original training and test splits. Because duplicate test rows directly expose seen examples to the model, confirmed twins are reported as hard "sure about" evidence while skipping cleanly if the original split is missing.
+
+## Why this matters
+
+If the same row is in training and test, the model has already seen the exam question. This is hard evidence, so unlike check 1 it can be reported as "sure about". The PRD notes it is fast, which is why the agent can run it early.
+
+## What we are building
+
+- Find exact duplicates and near-duplicates between the original training rows and test rows. The tolerance comes from checks.repeated_rows.near_duplicate_tolerance.
+- Report the share of test rows that have a twin in training.
+- Use hashing or blocking so it is fast on large data (no all-pairs comparison).
+- The result tier is "sure about" when twins are found.
+- Skip with "not enough information" if the original split is missing.
+
+## Checklist
+
+- [ ] Implement the check and its estimate_cost
+- [ ] Handle exact duplicates and near-duplicates with the settings tolerance
+- [ ] Test exact duplicates, near-duplicates and a clean case
+- [ ] Test speed on the large case from [11/51] Generators: entity IDs, dates and big slow pipelines #11
+- [ ] Test skipping without the split
+
+## Files and folders
+
+- `src/sneak_peek/checks/repeated_rows.py` (will be created)
+- `tests/test_check_repeated_rows.py` (will be created)
+
+## Done when
+
+Planted duplicates are found and the share is reported correctly. A clean case reports none. It runs in seconds on a case with about 1 million rows. It skips cleanly without the split.
+
+## Not in this issue
+
+- Whole groups of the same person or item kept out of training ([23/51] Check 6: Whole-group holdout #23).
+- The shuffled-answers check, which does not find repeated rows ([21/51] Check 4: Shuffled-answers check #21).
+
+## Depends on and unlocks
+
+**Depends on:** #5, #12 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 2)
+
+---
+
+# #20: [20/51] Check 3: 'Was it known?' check (uses the AI)
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/20
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 3 ("Was it known?" check), which sends only column names and data-dictionary timing descriptions—never raw data rows—to the AI wrapper to classify each feature as `known`, `not known`, or `unsure` at prediction time. AI latency is tracked separately, and uncertain or unconfirmed flags are marked "looks suspicious" for human confirmation.
+
+## Why this matters
+
+Some leaks cannot be seen in numbers. A column filled in only after a customer cancels looks like any other column. Only its description tells us it is recorded after the outcome. The PRD says the AI should be allowed to say "unsure", and that a person confirms the conclusion.
+
+## What we are building
+
+- The input is the data dictionary only. We send column names and descriptions to the AI, never data rows.
+- For each column the AI returns known, not known or unsure, with a one-line reason, as JSON.
+- "Unsure" is allowed and expected. We never force a guess.
+- The result tier is "looks suspicious" and flagged for a person to confirm. If the description states the timing clearly, it is "sure about".
+- The AI's seconds are returned separately from model-training time.
+- Works with hidden column names because it relies on descriptions.
+- Skip with "not enough information" if there is no data dictionary.
+- The prompt is saved in src/sneak_peek/prompts/was_it_known.md and versioned.
+* Report the result separately for each description style from #12 (clear, vague, silent, misleading), so both the strength and the weakness of this check are visible. A check that only works when the description says the answer outright is not evidence of a strong check.
+* Its estimated cost is the measured AI time of a typical call, and its real AI seconds count against the time limit. The seconds are saved with the result, so every method that runs check 3 pays the same amount.
+
+## Checklist
+
+- [ ] Write the prompt and the JSON schema
+- [ ] Implement the check using the wrapper from [02/51] Add one swappable AI wrapper (Groq or OpenAI) with a fake test provider #2
+- [ ] Test with the fake provider: known, not known and unsure answers
+- [ ] Test that invalid AI output is handled
+- [ ] Test that no data rows are in the prompt
+- [ ] Test skipping without a data dictionary
+- [ ] Test that AI seconds are reported separately
+- [ ] Test the check on all four description styles from #12 and report each separately
+- [ ] Measure the AI seconds and save them with the result so they can be replayed
+
+## Files and folders
+
+- `src/sneak_peek/checks/was_it_known.py` (will be created)
+- `src/sneak_peek/prompts/was_it_known.md` (will be created)
+- `tests/test_check_was_it_known.py` (will be created)
+
+## Done when
+
+With the fake provider, each of the three answers is handled correctly. The prompt contains only column names and descriptions. The result is flagged for a person to confirm unless the description states the timing. Results are reported separately for each description style.
+
+## Not in this issue
+
+- The chooser prompt ([26/51] The chooser: prompt and structured output #26).
+- Judging whether the AI's answers are right on the benchmark ([38/51] Final run on the test cases and the results table #38).
+
+## Depends on and unlocks
+
+**Depends on:** #2, #12 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 3)
+
+---
+
+# #21: [21/51] Check 4: Shuffled-answers check
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/21
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 4 (Shuffled-answers check), which repeats `prepare` and `fit` across `n_shuffles` random target permutations to test whether the pipeline still beats chance when target labels are meaningless. It exposes target leakage during data preparation, accurately estimates multi-retrain cost, and explicitly states that it cannot detect repeated rows.
+
+## Why this matters
+
+With shuffled answers the score should fall to chance. If it does not, the answers were used while the data was being prepared (for example encoding with the answers, or picking columns using the answers). The PRD is clear that this check does NOT find repeated rows. It must say so, so nobody misreads a clean result.
+
+## What we are building
+
+- Shuffle the answers, run prepare and fit, and score. Repeat checks.shuffled_answers.n_shuffles times to build a range of chance results.
+- Compare the real score with the always-guess score and that range.
+- Document exactly what is shuffled and how.
+- State in the result that it does not detect repeated rows.
+- The cost is n_shuffles retrains, so estimate_cost must be accurate.
+- Skip if the pipeline is missing.
+* Keep Check 4 genuinely Medium cost so it does not dominate the 100% total or distort 25%/40%/60% budgets: use a small configurable `n_shuffles` (starting value 5 to 10 in `config/settings.yaml`, with optional early stopping if early shuffles are near random) and/or a capped subsample on large datasets.
+* Without a subsample, 5 to 10 retrains make this the most expensive check, so on large data the subsample is the default. Choose the trigger and the row cap in this issue and put them in config/settings.yaml (checks.shuffled_answers.max_rows).
+* Count the result as evidence only when the shuffled scores are clearly above the always-guess score. With only a few shuffles the chance range is rough.
+* Starting values in settings: n_shuffles 10, early_stop_after 5 (stop early if the first 5 shuffled scores are all near the always-guess score).
+
+## Checklist
+
+- [ ] Implement the check and its estimate_cost
+- [ ] Document what is shuffled in the module
+- [ ] Test a case that encodes with the answers on all data (should be flagged)
+- [ ] Test a clean case (should not be flagged)
+- [ ] Test a repeated-rows case (should NOT be flagged by this check)
+- [ ] Test the cost estimate
+- [ ] Update `checks.shuffled_answers.n_shuffles` starting value to 5–10 (and add optional early stopping and/or subsample cap)
+- [ ] Choose the subsample trigger and the row cap and add them to config/settings.yaml
+- [ ] Test the "clearly above the always-guess score" rule with 5 and with 10 shuffles
+
+## Files and folders
+
+- `src/sneak_peek/checks/shuffled_answers.py` (will be created)
+- `tests/test_check_shuffled_answers.py` (will be created)
+* `config/settings.yaml` (updated: lower `n_shuffles` starting value to 5–10, add optional early stopping / subsample cap)
+
+## Done when
+
+A planted answer-encoding leak is flagged, a clean case is not, and a repeated-rows case is not flagged by this check. The result says it cannot find repeated rows. Check 4 uses the capped shuffle count (and optional early stopping / subsample) so it stays Medium cost.
+
+## Not in this issue
+
+- Finding repeated rows ([19/51] Check 2: Repeated-rows check #19).
+- Redoing the whole preparation inside the split ([25/51] Check 8: Prepare-inside-the-split check #25).
+
+## Depends on and unlocks
+
+**Depends on:** #5, #6, #14 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 4)
+
+---
+
+# #22: [22/51] Check 5: Remove-columns check
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/22
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 5 (Remove-columns check) to drop a list of flagged columns, retrain the pipeline, and compute the paired score drop and confidence interval. Removing columns only measures how much they affect the score and never proves a leak by itself, while also serving as the final reserve retrain step when leaks are confirmed.
+
+## Why this matters
+
+This shows how much the columns matter. It never proves a leak, because a strong honest column also causes a big drop. It is also usually the final measuring step in the PRD's worked example (0.96 down to 0.52). It must accept a list of columns, because leaks can be spread over several columns.
+
+## What we are building
+
+- Accept a list of columns, not just one.
+- Run prepare and fit without those columns, and compute the paired score change and chance range using [06/51] Statistics: paired score changes, chance ranges and finding rules #6.
+- The result tier is "effect on the score". The wording never says "leak" by itself.
+- If the columns were confirmed as leaky by other evidence, the audit state is updated so later checks run without them.
+- It can serve as the final reserve retrain.
+- Skip if raw data, pipeline or split is missing.
+
+## Checklist
+
+- [ ] Implement the check and its estimate_cost
+- [ ] Test removing one leaky column and several leaky columns
+- [ ] Test removing a legitimately strong column (big drop, but must not be called a leak)
+- [ ] Test the audit state update
+- [ ] Test skipping when inputs are missing
+
+## Files and folders
+
+- `src/sneak_peek/checks/remove_columns.py` (will be created)
+- `tests/test_check_remove_columns.py` (will be created)
+
+## Done when
+
+Removing planted leaky columns shows a large, clearly-more-than-chance drop. Removing an honest strong column shows a drop but the wording does not call it a leak. The audit state updates correctly.
+
+## Not in this issue
+
+- Deciding when columns count as confirmed leaky ([27/51] Decision rules: when are we allowed to say 'leak'? #27).
+- The final reserve retrain logic in the loop ([28/51] The agent loop with budget, reserve retrain and cleaned reruns #28).
+
+## Depends on and unlocks
+
+**Depends on:** #6, #7, #12 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 5); Proposed Solution > What the agent remembers
+
+---
+
+# #23: [23/51] Check 6: Whole-group holdout
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/23
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 6 (Whole-group holdout), which retrains while holding out entire entities using the configured entity column and evaluates with group-aware bootstrap resampling. It measures generalization to unseen people or items without ever calling the drop a "leak" on its own, and treats the result as informational when the model is intended for already-known entities.
+
+## Why this matters
+
+This shows how the model does on people or items it has never seen. It matters when the model is for new people or items. If the model is for ones it already knows, repeated rows are fine and this check is only information. The PRD says it never uses the word "leak" by itself.
+
+## What we are building
+
+- Use the entity column from the audit config. Never guess it from column names.
+- Hold out whole groups (fraction from checks.whole_group_holdout.holdout_fraction), retrain, score, and compute the paired change with group-aware resampling from [06/51] Statistics: paired score changes, chance ranges and finding rules #6.
+- The result tier is "effect on the score". It matters when the deployment target is new people or items; otherwise it is reported as information only.
+- Skip with "not enough information" if there is no entity column.
+
+## Checklist
+
+- [ ] Implement the check and its estimate_cost
+- [ ] Test a same-entity leak case (large drop)
+- [ ] Test a decoy (repeated IDs but already split by group, small drop)
+- [ ] Test that the known-entities case is reported as information only
+- [ ] Test skipping without an entity column
+
+## Files and folders
+
+- `src/sneak_peek/checks/whole_group_holdout.py` (will be created)
+- `tests/test_check_whole_group_holdout.py` (will be created)
+
+## Done when
+
+The same-entity leak case shows a large drop, the decoy shows a small one, the known-entities case is information only, and a missing entity column is skipped cleanly.
+
+## Not in this issue
+
+- Finding repeated rows ([19/51] Check 2: Repeated-rows check #19).
+- Deciding which wording is allowed ([27/51] Decision rules: when are we allowed to say 'leak'? #27).
+
+## Depends on and unlocks
+
+**Depends on:** #6, #12 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 6)
+
+---
+
+# #24: [24/51] Check 7: Time split
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/24
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 7 (Time split), which retrains on older rows and evaluates on newer rows using the configured date column and time-block bootstrap resampling. Following the PRD's wording rule, an isolated drop is reported as "the original test was too optimistic for time-ordered data" rather than "leak" because genuine drift over time can cause the same drop.
+
+## Why this matters
+
+A drop here can be normal change over time, so on its own it only means the original test was too optimistic, not that there was a leak. This is one of the PRD's most important wording rules. The drift control from [13/51] Injector: ignored time order #13 exists to test exactly this.
+
+## What we are building
+
+- Use the date column from the audit config. Never guess it.
+- Retrain on older rows and test on newer rows (fraction from checks.time_split.test_fraction), and compute the paired change with time-block resampling from [06/51] Statistics: paired score changes, chance ranges and finding rules #6.
+- Wording for a drop on its own: "the original test was too optimistic for time-ordered data". The word "leak" is used only if other evidence supports it.
+- Skip with "not enough information" if there is no date column.
+
+## Checklist
+
+- [ ] Implement the check and its estimate_cost
+- [ ] Test the ignored-time-order case (drop found)
+- [ ] Test the genuine-drift control (drop found but worded as optimistic, not as a leak)
+- [ ] Test skipping without a date column
+
+## Files and folders
+
+- `src/sneak_peek/checks/time_split.py` (will be created)
+- `tests/test_check_time_split.py` (will be created)
+
+## Done when
+
+The ignored-time-order case shows a clear drop and the drift control shows a drop that is not called a leak. A missing date column is skipped cleanly.
+
+## Not in this issue
+
+- Deciding when "leak" is allowed ([27/51] Decision rules: when are we allowed to say 'leak'? #27).
+- The time-order injector itself ([13/51] Injector: ignored time order #13).
+
+## Depends on and unlocks
+
+**Depends on:** #6, #13 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 7)
+
+---
+
+# #25: [25/51] Check 8: Prepare-inside-the-split check
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/25
+- **State:** OPEN
+- **Milestone:** M3 - The 8 checks
+- **Labels:** check
+
+## Summary
+
+We implement Check 8 (Prepare-inside-the-split check) to compare the user's full-data preparation against preparing strictly inside the training split using the two-step pipeline contract. It reports any broken preparation rule under "sure about" separately from the measured score effect, without making assumptions about how sensitive a particular model family is.
+
+## Why this matters
+
+Preparation done before the split is very common and a strong source of fake scores. This check is the slowest (cost class high), so the agent only runs it when the cheaper checks point to it. The PRD says never to assume how big the effect is for a given model: tree-based models often barely change, linear models can change a lot.
+
+## What we are building
+
+- Call prepare the user's way (on all rows) and the right way (on training rows only), using the contract from [01/51] Lock the pipeline contract (prepare and fit) #1.
+- Detect the broken rule: encoding with the answers, averages over all data, balancing before the split, or picking columns with the answers.
+- Report the broken rule separately from the score effect.
+- A scaler or gap-filler fitted on all data is reported as a broken rule even if the score barely moves.
+- Tiers: "sure about" for the broken rule, "effect on the score" for the change.
+- Accurate estimate_cost because this check is expensive.
+
+## Checklist
+
+- [ ] Implement the check and its estimate_cost
+- [ ] Detect each planted mistake from [14/51] Injectors: preparation mistakes #14
+- [ ] Test the scaler case (rule broken, small effect)
+- [ ] Test a clean pipeline (nothing found)
+- [ ] Test the cost estimate
+- [ ] Confirm nothing about the model type is assumed in the code
+
+## Files and folders
+
+- `src/sneak_peek/checks/prepare_inside_split.py` (will be created)
+- `tests/test_check_prepare_inside_split.py` (will be created)
+
+## Done when
+
+Every planted preparation mistake is found and reported as a broken rule with its score effect. The scaler case is reported as a broken rule with a small effect. A clean pipeline reports nothing.
+
+## Not in this issue
+
+- The shuffled-answers check ([21/51] Check 4: Shuffled-answers check #21).
+- Running a second model type to compare effect sizes ([39/51] Second model type test (logistic regression) #39).
+
+## Depends on and unlocks
+
+**Depends on:** #1, #6, #14 
+**Unlocks:** #28, #32
+
+## PRD reference
+
+Proposed Solution > The 8 checks (check 8); Proposed Solution > How general is it?
+
+---
+
+# #26: [26/51] The chooser: prompt and structured output
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/26
+- **State:** OPEN
+- **Milestone:** M4 - Agent, state and report
+- **Labels:** agent
+
+## Summary
+
+We build the LLM chooser (`choose_next`) and its versioned prompt (`src/sneak_peek/prompts/chooser.md`), which reads the free-look summary, prior check results, audit notes, estimated check costs, and remaining budget to pick the next check. Responses are validated against the check registry as structured JSON with retries, while all quantitative results remain strictly computed in Python.
+
+## Why this matters
+
+This is the part the whole project is testing: does choosing checks smartly beat simple rules? The AI only chooses. The code runs the check and produces every number, so a wrong AI answer can never change a result.
+
+## What we are building
+
+- The prompt includes the free-look summary from [08/51] The free look (inspect step) #8, the results so far, notes from the audit state, the estimated cost of each check, and the remaining budget.
+- The answer is JSON: next check, a one-line reason, and what it hopes to learn.
+- Only names from the check registry are allowed. Anything else is rejected and retried.
+- Temperature and seed come from settings.
+- The prompt is saved in src/sneak_peek/prompts/chooser.md and versioned. It is frozen before the final run ([37/51] Freeze the protocol before the final run #37).
+* The AI time of the chooser's own calls is logged separately as "planner AI time". It is not charged against the time limit in the main comparison, because the simple rules have no such cost.
+
+## Checklist
+
+- [ ] Write the prompt and the JSON schema
+- [ ] Implement choose_next(...) with validation and retries
+- [ ] Test with the fake provider, including an invalid check name
+- [ ] Test that the prompt contains costs and the remaining budget
+- [ ] Save the prompt version so it can go in the run log
+- [ ] Log the planner AI time separately
+
+## Files and folders
+
+- `src/sneak_peek/agent.py` (will be created)
+- `src/sneak_peek/prompts/chooser.md` (will be created)
+- `tests/test_chooser.py` (will be created)
+
+## Done when
+
+With the fake provider, valid choices are returned. An invalid check name is rejected and retried. The prompt always includes costs and the remaining budget.
+
+## Not in this issue
+
+- The loop that runs the checks ([28/51] The agent loop with budget, reserve retrain and cleaned reruns #28).
+- The rule-based competitors ([31/51] Simple baselines: best fixed order, first-summary rules, random choice #31, [32/51] Baseline: simple rules that react to results (no AI) #32).
+
+## Depends on and unlocks
+
+**Depends on:** #2, #5, #8 
+**Unlocks:** #28
+
+## PRD reference
+
+Proposed Solution > How the agent works (step 2)
+
+---
+
+# #27: [27/51] Decision rules: when are we allowed to say 'leak'?
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/27
+- **State:** OPEN
+- **Milestone:** M4 - Agent, state and report
+- **Labels:** agent
+
+## Summary
+
+We centralize the PRD's diagnostic and wording rules in a table-driven `decision_rules` module connected to `AuditState.confirm_leak`. It enforces that only checks 1, 2, 3, 4, and 8 can support the word "leak", isolated time-split drops only indicate optimism, shared entities only matter for new-entity targets, and findings require both statistical significance and threshold exceedance.
+
+## Why this matters
+
+The PRD is strict: only some checks may support the word "leak", a time-split drop alone must not be called a leak, repeated people count only if the model is for new people, and removing a column never proves a leak. If these rules are spread across checks, they drift apart. One module with tests keeps them honest.
+
+## What we are building
+
+- Only checks 1, 2, 3, 4 and 8 may support the word "leak". Checks 5, 6 and 7 only report effect.
+- A time-split drop on its own is reported as "the original test was too optimistic for time-ordered data".
+- Repeated people or items count as a flaw only if the deployment target is new people or items.
+- Removing a column never proves a leak.
+- A finding needs a chance range that excludes zero AND a drop bigger than the thresholds in settings.
+- The rules are table-driven so changing a rule is one edit with tests.
+
+## Checklist
+
+- [ ] Implement the rules module
+- [ ] Write table-driven tests for every rule above
+- [ ] Connect the rules to AuditState.confirm_leak
+- [ ] Document the rules at the top of the module
+
+## Files and folders
+
+- `src/sneak_peek/decision_rules.py` (will be created)
+- `tests/test_decision_rules.py` (will be created)
+- `src/sneak_peek/state.py` (updated)
+
+## Done when
+
+Every rule has a test, a time-split drop alone is never called a leak, a known-entities case is never called a flaw, and a column is confirmed leaky only through these rules.
+
+## Not in this issue
+
+- How the report words things in full ([29/51] Report generator: Sure about / Looks suspicious / Effect on the score #29).
+- Statistics behind the chance range ([06/51] Statistics: paired score changes, chance ranges and finding rules #6).
+
+## Depends on and unlocks
+
+**Depends on:** #6, #7 
+**Unlocks:** #28, #29
+
+## PRD reference
+
+Proposed Solution > How the agent decides (rules and statistics)
+
+---
+
+# #28: [28/51] The agent loop with budget, reserve retrain and cleaned reruns
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/28
+- **State:** OPEN
+- **Milestone:** M4 - Agent, state and report
+- **Labels:** agent
+
+## Summary
+
+We implement the main `audit(bundle, settings)` loop that runs the free look, iteratively chooses and executes checks within the remaining budget, and reserves budget for one final retrain on the cleaned data view. If the budget expires before the final retrain can run, the score effect is honestly reported as "not measured" instead of inventing or defaulting a number.
+
+## Why this matters
+
+This is the agent itself. The PRD sets strict behavior: never start a check that does not fit in the remaining budget, always keep enough budget for one final retrain, run later checks on the cleaned data once a leak is confirmed, and say "not measured" instead of making up a number if the final retrain cannot run.
+
+## What we are building
+
+Loop: look -> choose -> run -> update state -> repeat -> measure -> report.
+
+- Never start a check whose estimated cost is more than the remaining budget after the reserve.
+- Stop when the budget is used up or the evidence is clear.
+- Skipped checks (missing inputs) are recorded and use no budget.
+- Reserve one final retrain (budget.reserve_for_final_refit).
+- After a confirmed leak, later checks run on the cleaned view from the audit state.
+- If the budget ends before the final retrain, the effect is "not measured", never a made-up number and never defaulted to the always-guess score.
+- A plain Python loop. LangGraph is optional and not required.
+- Deterministic for a given seed.
+* Run the reproduction gate (#52) first, before any budget is spent. If it fails, stop and write the ingestion failure report instead of auditing.
+* Presets are shares of the total estimated time. After the reproduction gate gives the real timings, turn the chosen preset into seconds again from the final estimate and show that number before the audit starts.
+* Enforce the minimum useful limit (the 3 quick checks plus one retraining): if the limit is below it, warn the person and say what can and cannot run.
+
+## Checklist
+
+- [ ] Implement audit(bundle, settings)
+- [ ] Implement budget enforcement and the reserve
+- [ ] Implement cleaned reruns after a confirmed leak
+- [ ] Implement the "not measured" path
+- [ ] Test with the fake provider on a clean case, a leaky case and a decoy case
+- [ ] Test that the budget is never exceeded
+- [ ] Test a case where a strong leak would hide a time problem unless cleaned
+- [ ] Test determinism with a fixed seed
+- [ ] Run the reproduction gate before the first check
+- [ ] Turn the chosen preset into seconds again after the gate and show it
+- [ ] Warn when the limit is below the minimum useful limit
+
+## Files and folders
+
+- `src/sneak_peek/agent.py` (updated)
+- `tests/test_agent_loop.py` (will be created)
+
+## Done when
+
+On a clean case, a leaky case and a decoy case the loop finishes within budget, produces a state with the right results, and is identical across two runs with the same seed. The "not measured" path never produces a number. A case that does not reproduce its claim stops before any check runs. The chosen preset is turned into seconds after the gate and shown before the first check.
+
+## Not in this issue
+
+- Writing the report text ([29/51] Report generator: Sure about / Looks suspicious / Effect on the score #29).
+- The run log file and command line ([30/51] Run logs and the command line #30).
+
+## Depends on and unlocks
+
+**Depends on:** #7, #18, #19, #20, #21, #22, #23, #24, #25, #26, #27, [#52](https://github.com/Arya756/sneak-peek/issues/52)
+**Unlocks:** #30
+
+## PRD reference
+
+Proposed Solution > How the agent works; Proposed Solution > What the agent remembers
+
+---
+
+# #29: [29/51] Report generator: Sure about / Looks suspicious / Effect on the score
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/29
+- **State:** OPEN
+- **Milestone:** M4 - Agent, state and report
+- **Labels:** agent
+
+## Summary
+
+We build `build_report` to render the audit state into plain-language Markdown and structured JSON with three sections—Sure about, Looks suspicious, and Effect on the score—plus an explicit list of unrun and skipped checks. Corrected performance is reported as the "score under the stated clean test" beside its confidence range and always-guess baseline, and "I can't tell" is always allowed.
+
+## Why this matters
+
+The report is the product. The PRD says it must be honest: no forced diagnosis, no "true score" claim, no invented numbers. The corrected number is called the "score under the stated clean test" and always comes with its chance range and the always-guess score.
+
+## What we are building
+
+- Three parts: Sure about, Looks suspicious, Effect on the score.
+- A list of the checks that were not run and the checks skipped for missing inputs.
+- Allowed outcomes include "I can't tell" and "several problems are possible".
+- The corrected number is called the "score under the stated clean test", with its chance range and the always-guess score next to it. If no fair test is possible, "can't be measured".
+- Output as Markdown and as JSON. The JSON field names are agreed with [17/51] Scoring: compare a report with the answer key #17.
+- Plain words.
+
+## Checklist
+
+- [ ] Implement build_report
+- [ ] Write golden-file tests for a leaky case, a clean case and an "I can't tell" case
+- [ ] Test the "not measured" and "can't be measured" wording
+- [ ] Document the JSON fields
+- [ ] Check that the report never says "true score"
+
+## Files and folders
+
+- `src/sneak_peek/report.py` (will be created)
+- `tests/test_report.py` (will be created)
+- `tests/golden/` (will be created)
+
+## Done when
+
+Golden-file tests pass for a leaky, a clean and an "I can't tell" case. The report always lists checks not run. The report never uses the words "true score".
+
+## Not in this issue
+
+- The decision rules behind the wording ([27/51] Decision rules: when are we allowed to say 'leak'? #27).
+- Scoring a report against an answer key ([17/51] Scoring: compare a report with the answer key #17).
+
+## Depends on and unlocks
+
+**Depends on:** #7, #27 
+**Unlocks:** #30, #31, #32, #33
+
+## PRD reference
+
+Proposed Solution > What the report looks like
+
+---
+
+# #30: [30/51] Run logs and the command line
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/30
+- **State:** OPEN
+- **Milestone:** M4 - Agent, state and report
+- **Labels:** agent
+
+## Summary
+
+We implement the JSONL run logger under `runs/` and the `sneak-peek audit` CLI command with `--budget`, `--settings`, and `--out` flags. Every run records the free-look summary, prompts, choices, check results, estimated vs. real costs (model and AI time separate), settings snapshot, prompt version, and seeds so any audit can be replayed step by step.
+
+## Why this matters
+
+The failure analysis in [40/51] Failure analysis: where the agent was wrong #40 depends on being able to replay exactly what the agent saw and chose. The PRD also requires that every step is logged and runs are repeatable. A command line lets anyone try the tool on a case folder.
+
+## What we are building
+
+- One JSONL trace per audit with a run id: the free-look summary, every prompt, every choice and reason, every result, estimated vs real cost (model time and AI time separate), the prompt version, the settings snapshot and the seeds.
+- Traces go to runs/ (ignored by git).
+- sneak-peek audit <folder> with --budget, --settings and --out options. It prints the report and writes Markdown and JSON files. Clear errors and exit codes for a broken bundle.
+- The README gets a usage example.
+* Log three separate timers per audit: intake and reproduction, model-training and check time, and AI time.
+* Add a dry-run preview command `sneak-peek audit --estimate` that displays the estimated total time, quick-check time, and retraining-check range before asking the user to choose a budget.
+* Support named `--budget` presets (`quick` 25%, `standard` 40% default, `thorough` 60%, `full` 100%) as well as a custom wall-clock limit (e.g., `15m`) or custom percentage. Warn clearly if below the minimum useful floor (3 quick checks + 1 retrain), and auto-run `full` when below the small-data threshold in settings.
+* After the gate runs, show the final seconds for the chosen preset before the audit starts. --estimate shows the early estimate from the small samples.
+
+## Checklist
+
+- [ ] Implement the run logger and connect it to the AI wrapper hook from [02/51] Add one swappable AI wrapper (Groq or OpenAI) with a fake test provider #2
+- [ ] Save the settings snapshot, prompt version and seeds with each trace
+- [ ] Implement the sneak-peek audit command and add the script entry to pyproject.toml
+- [ ] Test that a trace can be loaded and read in order
+- [ ] Add a smoke test on one benchmark case
+- [ ] Add the usage example to the README
+- [ ] Log the three timers in the trace and in the report
+- [ ] Implement `sneak-peek audit --estimate` preview output
+- [ ] Support named `--budget` presets (`quick`, `standard`, `thorough`, `full`) and custom wall-clock/percentage limits
+- [ ] Warn below the minimum useful budget floor and auto-run `full` on small data
+- [ ] Show the final seconds for the chosen preset after the gate
+
+## Files and folders
+
+- `src/sneak_peek/runlog.py` (will be created)
+- `src/sneak_peek/cli.py` (will be created)
+- `tests/test_runlog.py` (will be created)
+- `tests/test_cli.py` (will be created)
+- `pyproject.toml` (updated: adds the auditor command)
+- `README.md` (updated: usage example)
+
+## Done when
+
+Running sneak-peek audit on an example case folder prints a report and writes the files and a trace. A trace can be replayed in order and contains costs split into model time and AI time. `sneak-peek audit --estimate` prints the preview breakdown and `--budget` accepts presets and custom limits.
+
+## Not in this issue
+
+- The sweep runner over many cases ([35/51] Budget sweep runner (25%, 40%, 60%, 100%) #35).
+- The failure analysis itself ([40/51] Failure analysis: where the agent was wrong #40).
+
+## Depends on and unlocks
+
+**Depends on:** #28, #29 
+**Unlocks:** #35, #40
+
+## PRD reference
+
+Proposed Solution > How we will test it (every step is logged)
+
+---
+
+# #31: [31/51] Simple baselines: best fixed order, first-summary rules, random choice
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/31
+- **State:** OPEN
+- **Milestone:** M5 - Baselines
+- **Labels:** baseline
+
+## Summary
+
+We implement three budget-matched baselines using the same state and report format: the best fixed check order (tuned only on development cases), static first-summary rules (such as entity ID -> whole-group holdout), and seeded random selection. These provide the non-adaptive floor and test whether decoys successfully mislead static heuristics.
+
+## Why this matters
+
+The project's claim is only meaningful if the agent beats fair opponents. The PRD says the fixed order must be the best order we can find on development cases, not an arbitrary one, and that the first-summary rules must be the natural rules a person would write ("repeated IDs: whole-group holdout"). Random choice is the floor every method must beat.
+
+## What we are building
+
+- Best fixed order: search for the order that gives the best detection on development cases at the budget levels in settings. Save the chosen order to config/fixed_order.json. Never tune on final test cases.
+- First-summary rules: repeated IDs lead to whole-group holdout, a date column leads to time split, one dominant column leads to the one-column test. The whole order is decided from the first summary and never changes.
+- Random choice with the seed from settings, averaged over repeated runs.
+- All three use the same budget enforcement and return the same report format as [29/51] Report generator: Sure about / Looks suspicious / Effect on the score #29.
+
+## Checklist
+
+- [ ] Implement the best fixed order search and save its result
+- [ ] Implement the first-summary rules
+- [ ] Implement random choice
+- [ ] Test that each one respects the budget
+- [ ] Test that decoy cases fool the first-summary rules
+- [ ] Confirm no final test case was used for tuning
+
+## Files and folders
+
+- `src/sneak_peek/baselines/__init__.py` (will be created)
+- `src/sneak_peek/baselines/fixed_order.py` (will be created)
+- `src/sneak_peek/baselines/summary_rules.py` (will be created)
+- `src/sneak_peek/baselines/random_policy.py` (will be created)
+- `config/fixed_order.json` (will be created)
+- `tests/test_baselines_simple.py` (will be created)
+
+## Done when
+
+All three baselines run on any case at any budget, respect the budget, and return the standard report. The fixed order was tuned on development cases only.
+
+## Not in this issue
+
+- Rules that react to results ([32/51] Baseline: simple rules that react to results (no AI) #32).
+- The plain AI and the oracle ([33/51] Baselines: plain AI with no checks, and the oracle #33).
+- Deepchecks ([34/51] Baselines: Deepchecks and a static code analyzer as existing-tool references #34).
+
+## Depends on and unlocks
+
+**Depends on:** #15, #17, #29 
+**Unlocks:** #35
+
+## PRD reference
+
+Proposed Solution > How we will test it (methods we compare against)
+
+---
+
+# #32: [32/51] Baseline: simple rules that react to results (no AI)
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/32
+- **State:** OPEN
+- **Milestone:** M5 - Baselines
+- **Labels:** baseline
+
+## Summary
+
+We implement the strongest non-AI competitor: hand-written `result_aware_rules` that observe the exact same check outputs, costs, and remaining budget as the AI chooser. The rules are documented in the module docstring before any test evaluation so we can honestly measure whether the LLM chooser outperforms carefully written reactive heuristics.
+
+## Why this matters
+
+If these rules match the AI agent, the AI adds little. The PRD says that is still a valid result and must be reported honestly. The rules must see exactly the same information and budget as the agent, otherwise the comparison is unfair.
+
+## What we are building
+
+- Rules that use each result to choose the next check (for example "one-column test flags a column, then run the was-it-known check on it, then remove it and measure").
+- Same inputs, same budget, same report format as the agent.
+- Every rule is written down in the module docstring BEFORE looking at test results, so we do not tune the opponent after seeing the agent's numbers.
+
+## Checklist
+
+- [ ] Write the rules in the docstring first
+- [ ] Implement result_aware_rules
+- [ ] Test the budget and the report format
+- [ ] Test that it sees exactly the same information as the agent
+- [ ] Run it on a few development cases and read the traces by hand
+
+## Files and folders
+
+- `src/sneak_peek/baselines/result_aware_rules.py` (will be created)
+- `tests/test_baseline_result_aware.py` (will be created)
+
+## Done when
+
+The rules run on any case and budget, use the same information as the agent, and the rule list was committed before any test results existed.
+
+## Not in this issue
+
+- The other baselines ([31/51] Simple baselines: best fixed order, first-summary rules, random choice #31, [33/51] Baselines: plain AI with no checks, and the oracle #33, [34/51] Baselines: Deepchecks and a static code analyzer as existing-tool references #34).
+- The comparison itself ([38/51] Final run on the test cases and the results table #38).
+
+## Depends on and unlocks
+
+**Depends on:** #25, #29 
+**Unlocks:** #35
+
+## PRD reference
+
+Proposed Solution > How we will test it (methods we compare against)
+
+---
+
+# #33: [33/51] Baselines: plain AI with no checks, and the oracle
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/33
+- **State:** OPEN
+- **Milestone:** M5 - Baselines
+- **Labels:** baseline
+
+## Summary
+
+We add the two reference bounds: a plain AI baseline given only the claimed score and column names (no checks) to measure what guessing from names achieves, and an oracle that reads the hidden answer key to run the optimal checks first at each budget. Together they bracket the room between zero-check guessing and perfect check selection.
+
+## Why this matters
+
+The plain AI tests whether the checks add anything beyond common sense. The oracle is the upper bound: the best any method could do at each budget. Together they tell us how much room there is between "guessing from names" and "perfect".
+
+## What we are building
+
+- Plain AI: the prompt contains only the claimed score and the column names, with no check results. It returns a diagnosis in the same report format, and "I can't tell" is allowed. Same AI provider and settings as the agent. Prompt in src/sneak_peek/prompts/plain_llm.md.
+- Oracle: reads the answer key (this baseline only) and runs the right checks first. It is defined for one flaw and for several flaws; the order used for several is written down. Same budget enforcement and report format.
+
+## Checklist
+
+- [ ] Write the plain AI prompt
+- [ ] Implement the plain AI baseline
+- [ ] Implement the oracle and document its order for several flaws
+- [ ] Test with the fake provider
+- [ ] Test that the oracle is never worse than the others on the same case and budget
+- [ ] Run the plain AI on hidden-name cases to see the difference
+
+## Files and folders
+
+- `src/sneak_peek/baselines/plain_llm.py` (will be created)
+- `src/sneak_peek/baselines/oracle.py` (will be created)
+- `src/sneak_peek/prompts/plain_llm.md` (will be created)
+- `tests/test_baselines_reference.py` (will be created)
+
+## Done when
+
+Both baselines return standard reports at any budget. The oracle is at least as good as every other method on every case, and the plain AI sends only the score and column names.
+
+## Not in this issue
+
+- Simple rules ([31/51] Simple baselines: best fixed order, first-summary rules, random choice #31, [32/51] Baseline: simple rules that react to results (no AI) #32).
+- Deepchecks ([34/51] Baselines: Deepchecks and a static code analyzer as existing-tool references #34).
+
+## Depends on and unlocks
+
+**Depends on:** #2, #15, #29 
+**Unlocks:** #35
+
+## PRD reference
+
+Proposed Solution > How we will test it (methods we compare against)
+
+---
+
+# #34: [34/51] Baselines: Deepchecks and a static code analyzer as existing-tool references
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/34
+- **State:** OPEN
+- **Milestone:** M5 - Baselines
+- **Labels:** baseline
+
+## Summary
+We run two existing tools on each case, Deepchecks and a static code analyzer, and turn their results into our detection and diagnosis numbers.
+
+## Why this matters
+A fair question is "why retrain a pipeline at all, when we could prevent the mistakes or just read the code?". The PRD names two existing-tool references to answer it with data. Deepchecks runs preset checks on the data and the model. A static code analyzer (from Yang et al., 2022, with a public GitHub tool) reads the pipeline code and warns about preprocessing and overlap leaks, with no retraining. We expect code reading to miss leaks that depend on what a column means, repeated people in the data and the size of the score effect, but we check this on the benchmark and do not assume it. Tools change, so read their current documentation first.
+
+## What we are building
+Deepchecks:
+
+* Install it through a `baselines` extra in `pyproject.toml`.
+* Run the data-integrity and train-test validation suites on each case.
+
+Static code analyzer:
+
+* Read the README of the analyzer first. It was built for notebooks, so each case's `pipeline.py` may need a small wrapper before it can run. Install it separately and write the exact commands in `docs/baselines.md`. Do not add heavy dependencies to `pyproject.toml`.
+* Run it on the flawed `pipeline.py` of each case and record what it flags.
+* If it cannot be installed or run on our pipelines, write down why. Then use a related tool (for example LeakageDetector) or mark this baseline as "could not run" in the results. Do not fake it.
+
+Both:
+
+* Map each tool's output to our detection and diagnosis numbers with a written mapping.
+* Record what each tool cannot do (for example measuring the score effect, choosing checks by cost, or seeing what a column means).
+* Extra existing-tool references, the closest to this project: ml-leakcheck (checks data and code, with a pull-request gate) and LeakLens (audits datasets, splits and code, and reports what is left after a leak is removed). Read their current documentation first. Run them on the same cases if they install cleanly. If not, write down why in docs/baselines.md. Do not fake results.
+* Priority (this overrides any earlier requirement that every tool must run): Deepchecks is required. The static analyzer, ml-leakcheck and LeakLens are optional and time-boxed to 2 days in total. If time is short, skip them and say so in docs/baselines.md.
+
+## Checklist
+- [ ] Read the current Deepchecks documentation and the static analyzer README, and note the versions used
+- [ ] Add the `baselines` extra for Deepchecks
+- [ ] Implement the Deepchecks runner
+- [ ] Install the static analyzer separately and write the exact commands in `docs/baselines.md`
+- [ ] Implement the static analyzer runner, or document clearly why it cannot run on our pipelines
+- [ ] Write the mapping from each tool's results to our scoring
+- [ ] Spot-check results by hand on a few cases
+- [ ] Document the limits of both tools in `docs/baselines.md`
+- [ ] Try ml-leakcheck and LeakLens on the same cases, or document why they cannot run
+- [ ] Time-box the optional tools to 2 days in total
+
+## Files and folders
+* `src/sneak_peek/baselines/deepchecks_runner.py` (will be created)
+* `src/sneak_peek/baselines/static_analyzer_runner.py` (will be created)
+* `docs/baselines.md` (will be created)
+* `tests/test_baselines_existing_tools.py` (will be created)
+* `pyproject.toml` (updated: adds the `baselines` extra for Deepchecks)
+
+## Done when
+Both runners work on cases (or the static analyzer is documented as unable to run, with the reason). The mapping is written down, results are spot-checked by hand, and `docs/baselines.md` lists what each tool can and cannot do. ml-leakcheck and LeakLens are either run on the cases or documented as unable to run, with the reason. Deepchecks is run. The optional tools are run or skipped within the time box, and any skip is explained.
+
+## Not in this issue
+* The other baselines ([[31/51] Simple baselines: best fixed order, first-summary rules, random choice #31](https://github.com/Arya756/sneak-peek/issues/31), [[32/51] Baseline: simple rules that react to results (no AI) #32](https://github.com/Arya756/sneak-peek/issues/32), [[33/51] Baselines: plain AI with no checks, and the oracle #33](https://github.com/Arya756/sneak-peek/issues/33)).
+* Comparing methods across budgets ([[35/51] Budget sweep runner (25%, 40%, 60%, 100%) #35](https://github.com/Arya756/sneak-peek/issues/35)).
+* Writing our own static analyzer, which is out of scope.
+
+## Depends on and unlocks
+Depends on: [#15](https://github.com/Arya756/sneak-peek/issues/15), [#17](https://github.com/Arya756/sneak-peek/issues/17)
+Unlocks: [#35](https://github.com/Arya756/sneak-peek/issues/35)
+
+## PRD reference
+Proposed Solution > How we will test it (methods we compare against); Problem Statement > Why existing tools are not enough
