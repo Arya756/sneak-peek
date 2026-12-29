@@ -2097,3 +2097,950 @@ Unlocks: [#35](https://github.com/Arya756/sneak-peek/issues/35)
 
 ## PRD reference
 Proposed Solution > How we will test it (methods we compare against); Problem Statement > Why existing tools are not enough
+
+---
+
+# #35: [35/51] Budget sweep runner (25%, 40%, 60%, 100%)
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/35
+- **State:** OPEN
+- **Milestone:** M6 - Evaluation and results
+- **Labels:** eval
+
+## Summary
+
+We build the multi-budget sweep runner (`25%`, `40%`, `60%`, `100%` of total check cost) to evaluate the agent and all baselines across repeated seeds and save raw per-run outputs in `results/`. Built-in checkpointing allows long sweeps to resume cleanly after interruption without re-running completed audits.
+
+## Why this matters
+
+The PRD tests every method at several budget levels, because a single budget level could hide where the agent wins or loses. Repeated runs with fixed seeds make the results repeatable. If a run crashes halfway, we must not lose finished runs.
+
+## What we are building
+
+- Budget levels come from budget.sweep_levels.
+- Methods: the agent, best fixed order, first-summary rules, result-aware rules, random choice, plain AI, oracle, Deepchecks, the static code analyzer.
+- Repeated runs with different seeds. The AI's randomness setting and seeds are fixed and logged.
+- Raw results saved in results/ with case, method, budget, seed, report and cost.
+- Resume after a crash without redoing finished runs.
+* A replay cache: each check is run at most once for each case and each set of already-removed columns, and its result and real seconds are saved to results/cache/. Every method and every budget level is then replayed from the saved results, using the saved seconds as the cost. This works because a check's result does not depend on which method asked for it, so we pay for each retraining once and not thousands of times.
+* A compute plan, written before the first sweep: how many cases, methods, budget levels and seeds, and the estimated number of retrains with and without the cache.
+* Report the cost per case (real seconds, with model time and AI time separate).
+* Run every method with check 3 switched on and with check 3 switched off. This separates two jobs of the AI: choosing checks (the planner) and reading column descriptions (check 3). The replay cache makes the second run cheap.
+* Run a second analysis in which the planner's AI time is also charged against the time limit. Report both analyses.
+* Budget levels come from budget.presets (quick, standard, thorough, full). budget.sweep_levels must equal the preset values, and a settings test enforces it.
+
+## Checklist
+
+- [ ] Implement the sweep runner
+- [ ] Implement resume after interruption
+- [ ] Run a small sweep on a handful of development cases
+- [ ] Record the total time and cost of a full sweep
+- [ ] Test that the same seed gives the same result
+- [ ] Write docs/compute-plan.md before the first sweep
+- [ ] Implement the replay cache in src/sneak_peek/eval/cache.py
+- [ ] Test that replaying from the cache gives the same results as running directly, on a few cases
+- [ ] Report the cost per case
+- [ ] Add the check-3 on/off setting to the sweep and run both
+- [ ] Add the "planner time charged" analysis to the sweep and the tables
+- [ ] Take the sweep levels from budget.presets and check that sweep_levels matches
+
+## Files and folders
+
+- `src/sneak_peek/eval/__init__.py` (will be created)
+- `src/sneak_peek/eval/sweep.py` (will be created)
+- `tests/test_sweep.py` (will be created)
+* `src/sneak_peek/eval/cache.py` (will be created)
+* `docs/compute-plan.md` (will be created)
+
+## Done when
+
+A sweep over a handful of development cases and all methods finishes, saves raw results, and resumes correctly after being stopped. Replaying a method from the cache gives the same result as running it directly (tested on a few cases), and docs/compute-plan.md exists. Every method has results with check 3 on and with check 3 off.
+
+## Not in this issue
+
+- Confidence ranges and plots ([36/51] Grouped confidence ranges and quality-vs-cost plots #36).
+- The final run on test cases ([38/51] Final run on the test cases and the results table #38).
+
+## Depends on and unlocks
+
+**Depends on:** #30, #31, #32, #33, #34 
+**Unlocks:** #36
+
+## PRD reference
+
+Proposed Solution > How we will test it (time limits)
+
+---
+
+# #36: [36/51] Grouped confidence ranges and quality-vs-cost plots
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/36
+- **State:** OPEN
+- **Milestone:** M6 - Evaluation and results
+- **Labels:** eval
+
+## Summary
+
+We implement dataset-grouped bootstrap confidence intervals—resampling whole source datasets rather than individual derived cases so intervals are not artificially narrow—and generate quality-vs-cost plots across budget levels. Model-training time and AI time are visualized and tabulated separately in Markdown.
+
+## Why this matters
+
+Cases made from the same dataset are not independent. If we ignore that, our ranges would be too narrow and we would overclaim. The PRD asks for ranges grouped by source dataset and for model time and AI time to be reported separately.
+
+## What we are building
+
+- Confidence ranges that resample whole source datasets, not single cases.
+- Plots of detection, diagnosis, false alarms and score error against budget, one line per method.
+- Model-training time and AI time shown separately.
+- A results table in Markdown.
+- Plots use matplotlib, added as an optional plots extra.
+* Break every table and plot down by case type: planted flaw, decoy, multi-flaw, clean, real, held-out flaw type and heavy. Also show the cost per case.
+
+## Checklist
+
+- [ ] Implement grouped confidence ranges
+- [ ] Implement the plots
+- [ ] Test the grouping on fake results
+- [ ] Generate the table and plots from a development sweep
+- [ ] Add the plots extra to pyproject.toml
+- [ ] Add the breakdown by case type to the tables and plots
+
+## Files and folders
+
+- `src/sneak_peek/eval/ranges.py` (will be created)
+- `src/sneak_peek/eval/plots.py` (will be created)
+- `tests/test_ranges.py` (will be created)
+- `pyproject.toml` (updated: adds the plots extra)
+
+## Done when
+
+Grouped ranges are wider than ungrouped ranges on fake data with source-dataset effects. Plots and the table are produced from a development sweep. Every table and plot can be split by case type.
+
+## Not in this issue
+
+- Running the sweep ([35/51] Budget sweep runner (25%, 40%, 60%, 100%) #35).
+- Final numbers ([38/51] Final run on the test cases and the results table #38).
+
+## Depends on and unlocks
+
+**Depends on:** #17, #35 
+**Unlocks:** #37
+
+## PRD reference
+
+Proposed Solution > How we will test it (what we measure)
+
+---
+
+# #37: [37/51] Freeze the protocol before the final run
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/37
+- **State:** OPEN
+- **Milestone:** M6 - Evaluation and results
+- **Labels:** eval
+
+## Summary
+
+We lock all tunable artifacts—thresholds in `config/settings.yaml`, prompts, and `config/fixed_order.json`—into `config/protocol.json` with cryptographic hashes, verify answer keys remain unchanged, and tag `protocol-v1`. A CI check enforces that no frozen file is modified before or during the final evaluation.
+
+## Why this matters
+
+The PRD promises that thresholds, prompts and the tuned order are locked before the final run. Without a hard freeze, it is too easy to keep adjusting until the agent looks good, and the result would not be honest.
+
+## What we are building
+
+- A protocol file config/protocol.json with hashes of config/settings.yaml, the prompts and config/fixed_order.json.
+- A check that fails if any of these change after the freeze.
+- A confirmation that answer keys have not changed since the commit recorded in [16/51] Real leaky cases and held-out flaw types #16.
+- A git tag protocol-v1 on the freeze commit.
+* A predictions file, docs/predictions.md, written and committed before the final run: where we expect the agent to beat the simple rules (for example decoys, multi-flaw cases and heavy cases at low budgets) and where we expect a tie. The protocol file also records its hash.
+
+## Checklist
+
+- [ ] Write the protocol file with hashes
+- [ ] Write the check that fails if the files change
+- [ ] Confirm the answer keys are unchanged
+- [ ] Create the tag protocol-v1
+- [ ] Add the check to CI
+- [ ] Write and commit docs/predictions.md before creating the tag protocol-v1
+- [ ] Add the hash of docs/predictions.md to config/protocol.json
+
+## Files and folders
+
+- `src/sneak_peek/eval/protocol.py` (will be created)
+- `config/protocol.json` (will be created)
+- `tests/test_protocol.py` (will be created)
+- `.github/workflows/ci.yml` (updated: runs the protocol check after the tag exists)
+* `docs/predictions.md` (will be created)
+
+## Done when
+
+The tag exists, the protocol file has the hashes, and changing a frozen file makes the check fail. docs/predictions.md was committed before the tag protocol-v1 and its hash is in config/protocol.json.
+
+## Not in this issue
+
+- The final run ([38/51] Final run on the test cases and the results table #38).
+- Any tuning, which is forbidden after this issue.
+
+## Depends on and unlocks
+
+**Depends on:** #36 
+**Unlocks:** #38
+
+## PRD reference
+
+Proposed Solution > How we will test it (not fooling ourselves)
+
+---
+
+# #38: [38/51] Final run on the test cases and the results table
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/38
+- **State:** OPEN
+- **Milestone:** M6 - Evaluation and results
+- **Labels:** eval
+
+## Summary
+
+We execute the frozen `protocol-v1` sweep once across all methods and budget levels on the held-out final test cases and publish the results table, plots, and summary in `docs/results.md`. Whatever the outcome—including if reactive rules match the AI agent or budgets are non-binding—it is reported transparently.
+
+## Why this matters
+
+This is the answer to the project's question. The PRD says that if the simple rules match the AI agent, or all checks fit in the budget at realistic size, we report exactly that. A negative result is a valid result.
+
+## What we are building
+
+- Run all methods at all budget levels on the final test cases only.
+- Report detection, diagnosis, false alarms, score error and cost, with grouped confidence ranges.
+- Write the results table, the plots and one short paragraph that says what the results mean, in docs/results.md.
+- Raw results stay out of git.
+* Compare the results with docs/predictions.md: for each prediction, say whether it held. Report the results by case type. If the simple rules tie with the agent, say in which case types the agent still wins or loses.
+* Report the two AI jobs separately: the planner effect (agent vs rules, with check 3 on and off) and the check 3 effect (by description style). Say clearly which of the two, if either, beats the simple rules.
+* Report whether the agent's advantage survives when the planner's AI time is charged. If it disappears, say so clearly.
+* State the recommended default preset (quick, standard, thorough or full) from the Track A results: the cheapest preset that still finds most planted flaws. Put it in docs/results.md and the README.
+
+## Checklist
+
+- [ ] Run the final sweep
+- [ ] Generate the table and plots
+- [ ] Write the summary paragraph, including any negative or surprising result
+- [ ] Commit docs/results.md
+- [ ] Check that no frozen file changed
+- [ ] Add a predictions-vs-results table to docs/results.md
+- [ ] Report the results by case type
+- [ ] Add a table that separates the planner effect from the check 3 effect
+- [ ] Add the planner-time-charged results next to the main results
+- [ ] State the recommended default preset from the Track A results
+
+## Files and folders
+
+- `docs/results.md` (will be created)
+- `results/` (generated, not committed)
+
+## Done when
+
+docs/results.md contains the table, the plots and an honest summary. The protocol check still passes. docs/results.md shows the predictions-vs-results table and the breakdown by case type. docs/results.md separates the planner effect from the check 3 effect. The results show the agent's advantage both with and without the planner's AI time charged. The recommended default preset is stated and justified by the results.
+
+## Not in this issue
+
+- The second model type test ([39/51] Second model type test (logistic regression) #39).
+- The failure analysis ([40/51] Failure analysis: where the agent was wrong #40).
+
+## Depends on and unlocks
+
+**Depends on:** #37 
+**Unlocks:** #39, #40, #41, #42, #43, #44
+
+## PRD reference
+
+Proposed Solution > How we will test it (honest results)
+
+---
+
+# #39: [39/51] Second model type test (logistic regression)
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/39
+- **State:** OPEN
+- **Milestone:** M6 - Evaluation and results
+- **Labels:** eval
+
+## Summary
+
+We re-run a documented subset of benchmark cases using logistic regression pipelines that follow the `prepare`/`fit` contract to test model generality beyond gradient boosting. Comparing results—especially Check 8's sensitivity to global scaling—demonstrates that the auditor is model-agnostic without overclaiming across untested model families.
+
+## Why this matters
+
+The PRD says the tool works with any model that follows the fit-and-predict pattern, but version 1 is only fully tested on one model type. This small test checks the claim without overclaiming. It is especially interesting for check 8, because the size of a preparation leak depends on the model.
+
+## What we are building
+
+- Pipelines for a second model type (logistic regression) that follow the contract from [01/51] Lock the pipeline contract (prepare and fit) #1.
+- Re-run a subset of cases through the agent and compare with the main model.
+- Note differences, especially what check 8 finds.
+- State clearly in the results that this is a small test, not a general claim.
+
+## Checklist
+
+- [ ] Write the logistic regression pipelines
+- [ ] Choose the subset of cases and write it down
+- [ ] Run and compare
+- [ ] Add a section to docs/results.md
+- [ ] Add the pipelines to the benchmark in src/sneak_peek/benchmark/alt_model.py
+
+## Files and folders
+
+- `src/sneak_peek/benchmark/alt_model.py` (will be created)
+- `docs/results.md` (updated)
+- `tests/test_alt_model.py` (will be created)
+
+## Done when
+
+A subset of cases runs with the second model type, the differences are written in docs/results.md, and the text says it is a small test.
+
+## Not in this issue
+
+- The main final run ([38/51] Final run on the test cases and the results table #38).
+- Support for deep learning or non-tabular models, which is out of scope.
+
+## Depends on and unlocks
+
+**Depends on:** #38 
+**Unlocks:** Nothing. This is a final or optional issue.
+
+## PRD reference
+
+Proposed Solution > How general is it?
+
+---
+
+# #40: [40/51] Failure analysis: where the agent was wrong
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/40
+- **State:** OPEN
+- **Milestone:** M6 - Evaluation and results
+- **Labels:** eval
+
+## Summary
+
+We select at least one case from the final test run where the agent failed, replay its full JSONL trace step by step, and document what the agent observed, why it made the wrong decision, and what we would change. Including concrete failure analysis alongside wins ensures an honest, reproducible engineering evaluation.
+
+## Why this matters
+
+This is the part interviewers ask about most, and the PRD requires it. A project that only shows wins is less believable. Replaying the trace shows exactly what the agent saw and why it chose what it chose.
+
+## What we are building
+
+- Pick at least one wrong case from the final results.
+- Load its trace from [30/51] Run logs and the command line #30 and walk through every choice and what the agent saw.
+- Explain the cause and what it means for the method.
+- Write what we would change.
+
+## Checklist
+
+- [ ] Choose the case
+- [ ] Load and read its trace
+- [ ] Write the step-by-step explanation
+- [ ] Write what it implies and what we would change
+- [ ] Link it from docs/results.md
+
+## Files and folders
+
+- `docs/failure-analysis.md` (will be created)
+- `docs/results.md` (updated: link)
+
+## Done when
+
+docs/failure-analysis.md explains at least one wrong case step by step using the real trace.
+
+## Not in this issue
+
+- Fixing the agent after the freeze, which is not allowed.
+- The write-up ([42/51] Write-up and posts with the real numbers #42).
+
+## Depends on and unlocks
+
+**Depends on:** #30, #38 
+**Unlocks:** #41, #42
+
+## PRD reference
+
+Proposed Solution > How we will test it (honest results)
+
+---
+
+# #41: [41/51] README, results page and release v0.1.0
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/41
+- **State:** OPEN
+- **Milestone:** M7 - Write-up and release
+- **Labels:** docs
+
+## Summary
+
+We polish the repository for a two-minute first read by updating `README.md` with the main chart, results table, demo, usage instructions, and honest limitations, and adding `scripts/reproduce.sh` for one-command reproduction. We also add `LICENSE`, `CITATION.cff`, and tag the `v0.1.0` GitHub release.
+
+## Why this matters
+
+A recruiter or reader decides in minutes. The README must show the idea, the main chart, the honest limits and how to reproduce the results. A release makes the exact version citable.
+
+## What we are building
+
+- README with a short explanation, the main result chart, the results table, a short demo (GIF or recording), how to run an audit, how to reproduce the results, and an honest limits section.
+- A reproduction script scripts/reproduce.sh that rebuilds the cases and the results table.
+- LICENSE and CITATION.cff.
+- Tag v0.1.0 and a GitHub release.
+* Explain the time-limit presets and sneak-peek audit --estimate in the README, with the recommended default from #38.
+
+## Checklist
+
+- [ ] Write the README sections
+- [ ] Record the demo
+- [ ] Write scripts/reproduce.sh and test it in a fresh environment
+- [ ] Add LICENSE and CITATION.cff
+- [ ] Create the v0.1.0 release
+- [ ] Explain the presets and --estimate in the README
+
+## Files and folders
+
+- `README.md` (updated)
+- `scripts/reproduce.sh` (will be created)
+- `LICENSE` (will be created)
+- `CITATION.cff` (will be created)
+- `docs/assets/` (will be created: chart and demo)
+
+## Done when
+
+A new person can clone the repo, follow the README, reproduce the results table, and the release v0.1.0 exists.
+
+## Not in this issue
+
+- The long write-up and posts ([42/51] Write-up and posts with the real numbers #42).
+- New features.
+
+## Depends on and unlocks
+
+**Depends on:** #38, #40 
+**Unlocks:** Nothing. This is a final or optional issue.
+
+## PRD reference
+
+Proposed Solution > Why this project is worth building; Proposed Solution > Time needed
+
+---
+
+# #42: [42/51] Write-up and posts with the real numbers
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/42
+- **State:** OPEN
+- **Milestone:** M7 - Write-up and release
+- **Labels:** docs
+
+## Summary
+
+We author the long-form project write-up in `docs/writeup.md`, a LinkedIn post, and an X thread grounded strictly in the measured numbers from `docs/results.md`, including the failure case and any negative findings. We also fill in the PRD's resume line using only verified benchmark results.
+
+## Why this matters
+
+The PRD says the resume line is filled in only after testing. A write-up that includes the failure case and any negative result is more believable and more useful to others.
+
+## What we are building
+
+- A write-up of the idea, the method, the results and the failure case in docs/writeup.md.
+- A LinkedIn post and an X thread with the real numbers.
+- The resume line from the PRD with the real values filled in.
+- Honest wording if the simple rules matched the agent.
+
+## Checklist
+
+- [ ] Write the long write-up
+- [ ] Write the LinkedIn post
+- [ ] Write the X thread
+- [ ] Fill in the resume line with the real numbers
+- [ ] Add the thumbnail and a link to the repo
+
+## Files and folders
+
+- `docs/writeup.md` (will be created)
+
+## Done when
+
+The write-up, the two posts and the resume line exist and use only numbers from docs/results.md.
+
+## Not in this issue
+
+- Repo cleanup and release ([41/51] README, results page and release v0.1.0 #41).
+
+## Depends on and unlocks
+
+**Depends on:** #38, #40 
+**Unlocks:** Nothing. This is a final or optional issue.
+
+## PRD reference
+
+Proposed Solution > Why this project is worth building
+
+---
+
+# #43: [43/51] Stretch: learned chooser (contextual bandit)
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/43
+- **State:** OPEN
+- **Milestone:** Stretch goals
+- **Labels:** stretch
+
+## Summary
+
+As a stretch goal once the main evaluation is solid, we design and train a contextual bandit chooser on development cases only after writing `docs/bandit-design.md` to specify context features, rewards, and overfitting safeguards. We then compare the learned policy against the LLM chooser and reactive rules in the budget sweep.
+
+## Why this matters
+
+The PRD lists a learned chooser as a bonus goal. It only makes sense if the main result is solid, and it needs a clear design first, because small data makes overfitting easy.
+
+## What we are building
+
+- A design note: the reward, the context features, the training data and the plan against overfitting.
+- The policy, trained on development cases only.
+- A new method in the sweep, compared against the AI chooser and the result-aware rules.
+
+## Checklist
+
+- [ ] Write docs/bandit-design.md before any code
+- [ ] Implement and train the policy
+- [ ] Add it to the sweep
+- [ ] Report results honestly
+
+## Files and folders
+
+- `docs/bandit-design.md` (will be created)
+- `src/sneak_peek/baselines/bandit.py` (will be created)
+- `tests/test_bandit.py` (will be created)
+
+## Done when
+
+The design note exists, the policy is trained on development cases only, and its results are added to the comparison.
+
+## Not in this issue
+
+- Anything required for v0.1.0.
+
+## Depends on and unlocks
+
+**Depends on:** #38 
+**Unlocks:** Nothing. This is a final or optional issue.
+
+## PRD reference
+
+Proposed Solution > How the agent works (learned chooser); Proposed Solution > Scope (bonus goals)
+
+---
+
+# #44: [44/51] Stretch: adversarial validation check
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/44
+- **State:** OPEN
+- **Milestone:** Stretch goals
+- **Labels:** stretch
+
+## Summary
+
+As a stretch goal, we implement an optional ninth check—adversarial validation—that trains a classifier without target labels to distinguish training rows from test rows and reports the separating features. Its wording strictly reports train/test distribution differences without ever claiming a "leak", and we measure whether it improves agent decisions across budgets.
+
+## Why this matters
+
+It shows differences between training and test, but not leakage by itself, so the PRD keeps it as a bonus. It could still help the agent decide between the time split and the whole-group holdout.
+
+## What we are building
+
+- A classifier that predicts train versus test from the columns, without using the answers.
+- A report of which columns separate train from test.
+- Wording: a difference between training and test, never "leak".
+- Offered as an optional ninth check.
+
+## Checklist
+
+- [ ] Implement the check on the shared Check base
+- [ ] Test on the time-order and same-entity cases
+- [ ] Check whether it helps the agent at any budget level
+- [ ] Document that it is optional
+
+## Files and folders
+
+- `src/sneak_peek/checks/adversarial_validation.py` (will be created)
+- `tests/test_check_adversarial_validation.py` (will be created)
+
+## Done when
+
+The check runs on any case, its wording never says "leak", and its effect on agent results is measured.
+
+## Not in this issue
+
+- Anything required for v0.1.0.
+
+## Depends on and unlocks
+
+**Depends on:** #38 
+**Unlocks:** Nothing. This is a final or optional issue.
+
+## PRD reference
+
+Proposed Solution > Scope (bonus goals)
+
+---
+
+# #48: [45/51] Folder intake: scan a project folder and list what it finds
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/48
+- **State:** OPEN
+- **Milestone:** M8 - Folder Mode (intake)
+- **Labels:** intake
+
+## Summary
+We add the first step of Folder Mode: scan a project folder and list the files that matter (data files, saved models, scripts, README files and data dictionaries). It reads files only and never runs code.
+
+## Why this matters
+Folder Mode lets someone point Sneak Peek at a whole model project with no manual setup. If the scanner is loose, every later step starts from the wrong files. So this step only finds and labels files, and records why each one matched.
+
+## What we are building
+A scanner that returns a draft `audit_manifest.json`.
+
+* Find data files (csv, parquet), saved models (pkl, joblib), Python scripts, README files, and data dictionaries or schema files.
+* For each file record the path, the type and the evidence (file name, extension, imports inside a script).
+* When there are several candidates (for example three csv files), keep all of them and rank them. Never choose silently. The choice goes to the confirmation step in #53.
+* Anything not found is `null` in the draft manifest.
+* This step never runs code. It only reads files.
+
+## Checklist
+- [ ] Write the scanner for the five file types
+- [ ] Record path, type and evidence for every find
+- [ ] Rank several candidates without choosing between them
+- [ ] Write the draft manifest with `null` for missing items
+- [ ] Create 5 small fake project folders for tests (clean, several data files, no README, no model, odd layout)
+- [ ] Test the scanner on all five
+
+## Files and folders
+* `src/sneak_peek/intake/__init__.py` (will be created)
+* `src/sneak_peek/intake/scanner.py` (will be created)
+* `tests/fixtures/projects/` (will be created: 5 small fake projects)
+* `tests/test_intake_scanner.py` (will be created)
+
+## Done when
+On the five fake projects the scanner lists the right files, gives `null` for what is missing, ranks several candidates without choosing, and runs no project code.
+
+## Not in this issue
+* Finding the claim, the split and the column roles (#49).
+* Building the pipeline adapter (#51).
+
+## Depends on and unlocks
+Depends on: [#3](https://github.com/Arya756/sneak-peek/issues/3)
+Unlocks: [#49](https://github.com/Arya756/sneak-peek/issues/49), [#51](https://github.com/Arya756/sneak-peek/issues/51), [#53](https://github.com/Arya756/sneak-peek/issues/53)
+
+## PRD reference
+Proposed Solution > Layer 1: Folder intake
+
+---
+
+# #49: [46/51] Folder intake: find the claim, the split and the column roles with evidence
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/49
+- **State:** OPEN
+- **Milestone:** M8 - Folder Mode (intake)
+- **Labels:** intake
+
+## Summary
+We find the claimed score, the train/test split and the column roles (the answer column, the same-person-or-item column and the date column) from the project's code and docs, and record how each one was found. Anything not clearly found stays `null`.
+
+## Why this matters
+The agent never guesses. A role guessed from a column name can silently break a check, so every value needs evidence. Without evidence, the person confirms it.
+
+## What we are building
+* Look in the code for calls that show roles, such as `train_test_split` with a target, `GroupKFold(groups=...)`, `TimeSeriesSplit`, `.fit(X, y)` and date parsing.
+* Look in README files, metrics files and saved outputs for the claimed score. Record the score type and the "yes" class when they are stated.
+* Find the split: a saved index file, or a split with a fixed seed that can be recreated. If it cannot be recovered, `null`.
+* Give every field a source: `found_in_code`, `found_in_docs` or `missing`. A value guessed from a column name alone is not allowed. It stays `null` until the person confirms it (#53).
+* Who the model is for (`deployment_target`) and when each column becomes known are never worked out. They stay `null` unless the docs say so.
+
+## Checklist
+- [ ] Find the answer, same-person-or-item and date columns from code evidence
+- [ ] Find the claimed score, its type and the "yes" class from docs and outputs
+- [ ] Recover the split from a saved file or a fixed seed
+- [ ] Write a `sources` entry for every field
+- [ ] Reject any value that comes from a column name alone
+- [ ] Test on the fake projects, including one with no evidence at all
+
+## Files and folders
+* `src/sneak_peek/intake/roles.py` (will be created)
+* `src/sneak_peek/intake/claim.py` (will be created)
+* `tests/test_intake_roles.py` (will be created)
+
+## Done when
+On the fake projects every role is either found with evidence or is `null`, no value comes from a name alone, and `deployment_target` is `null` unless the docs state it.
+
+## Not in this issue
+* Building the pipeline adapter (#51).
+* Asking the person to confirm (#53).
+
+## Depends on and unlocks
+Depends on: [#48](https://github.com/Arya756/sneak-peek/issues/48)
+Unlocks: [#52](https://github.com/Arya756/sneak-peek/issues/52), [#53](https://github.com/Arya756/sneak-peek/issues/53)
+
+## PRD reference
+Proposed Solution > Layer 1: Folder intake (null instead of guessing)
+
+---
+
+# #50: [47/51] Safe execution: run project code in a temporary copy with limits
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/50
+- **State:** OPEN
+- **Milestone:** M8 - Folder Mode (intake)
+- **Labels:** intake
+
+## Summary
+Folder Mode runs someone else's scripts, so we run them in a temporary copy, with limits, and only when the person agrees with `--trust`.
+
+## Why this matters
+Running unknown code is the biggest risk of Folder Mode. A mistake could damage files or leak data. This must work before Folder Mode touches real projects.
+
+## What we are building
+* Copy the project to a temporary folder and run everything there. Never write into the original.
+* No network access while project code runs, where the system allows it. Where it does not, say so clearly.
+* Limits on time and memory, taken from settings.
+* Folder Mode refuses to run any project code without `--trust`. Without it, only the read-only steps (#48, #49) run.
+* Log which files were run.
+* Write the limits honestly in `docs/safety.md`: this is not a full security boundary. For code you do not trust at all, use a container or a virtual machine.
+
+## Checklist
+- [ ] Implement the temporary-copy runner
+- [ ] Add the time and memory limits to settings and enforce them
+- [ ] Block the network, or warn clearly when that is not possible
+- [ ] Refuse to run project code without `--trust`
+- [ ] Log every file that was run
+- [ ] Test with scripts that write outside the copy, loop forever and use too much memory
+- [ ] Write `docs/safety.md`
+
+## Files and folders
+* `src/sneak_peek/intake/sandbox.py` (will be created)
+* `tests/test_sandbox.py` (will be created)
+* `docs/safety.md` (will be created)
+* `config/settings.yaml` (updated: sandbox time and memory limits)
+
+## Done when
+Project code runs only in the temporary copy and only with `--trust`, a runaway script is stopped by the limits, and `docs/safety.md` states the limits honestly.
+
+## Not in this issue
+* Full container isolation (out of scope for version 1).
+
+## Depends on and unlocks
+Depends on: None. This issue can start right away.
+Unlocks: [#51](https://github.com/Arya756/sneak-peek/issues/51), [#52](https://github.com/Arya756/sneak-peek/issues/52), [#53](https://github.com/Arya756/sneak-peek/issues/53)
+
+## PRD reference
+Proposed Solution > Layer 1: Folder intake (safety)
+
+---
+
+# #51: [48/51] Folder intake: build the pipeline adapter (prepare and fit)
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/51
+- **State:** OPEN
+- **Milestone:** M8 - Folder Mode (intake)
+- **Labels:** intake
+
+## Summary
+We turn a project's saved scikit-learn pipeline, or a standard training script, into an adapter that follows our `prepare` and `fit` contract.
+
+## Why this matters
+The auditor must retrain on new splits and run the preparation two ways. The adapter lets it do that on someone else's project. It is the hardest part of Folder Mode, so version 1 stays small and mostly rule-based.
+
+## What we are building
+* Saved scikit-learn pipeline (or a ColumnTransformer plus a model): split it into `prepare` (everything before the final model) and `fit` (the model), read directly from the object.
+* Standard Python training script with recognisable patterns (pandas loading, `train_test_split`, scikit-learn fit): parse it and generate the adapter from templates.
+* The adapter is built only from fixed templates (for example by wrapping a saved scikit-learn Pipeline object), never written by the AI. The AI is used only to read README text.
+* Adapters use exactly the names and signatures from the contract in #1. They are written to `.sneak_peek/pipeline_adapter.py` inside the temporary copy (#50), never into the user's folder.
+* Projects outside these patterns (messy notebooks, custom frameworks) get a clear "cannot build an adapter" message with the reason. Notebooks are out of scope for version 1.
+* Say in the docs that a leak made on the raw data before a saved pipeline is outside what this adapter can see. Check 8 covers it.
+* When a project does not match a supported pattern, the message says "cannot build an adapter", gives the reason, and points to the "how to wrap your pipeline" guide in the contract document (#1).
+
+## Checklist
+- [ ] Build the adapter from a saved scikit-learn pipeline
+- [ ] Build the adapter from a standard script using templates
+- [ ] Write adapters only into the temporary copy
+- [ ] Return a clear "cannot build" message for unsupported projects
+- [ ] Test with 3 saved pipelines and 3 standard scripts
+- [ ] Check every adapter with `validate_pipeline` from #1
+- [ ] Document the limits, including what a saved pipeline cannot show
+- [ ] Make the "cannot build" message point to the wrapping guide in docs/pipeline-contract.md
+
+## Files and folders
+* `src/sneak_peek/intake/adapter.py` (will be created)
+* `tests/test_intake_adapter.py` (will be created)
+* `tests/fixtures/projects/` (updated: pipelines and scripts)
+
+## Done when
+For 3 saved scikit-learn pipelines and 3 standard scripts the adapter passes `validate_pipeline`. Unsupported projects give a clear "cannot build" message.
+
+## Not in this issue
+* The reproduction check (#52).
+* Messy notebooks (out of scope for version 1).
+
+## Depends on and unlocks
+Depends on: [#1](https://github.com/Arya756/sneak-peek/issues/1), [#48](https://github.com/Arya756/sneak-peek/issues/48), [#50](https://github.com/Arya756/sneak-peek/issues/50)
+Unlocks: [#52](https://github.com/Arya756/sneak-peek/issues/52), [#53](https://github.com/Arya756/sneak-peek/issues/53)
+
+## PRD reference
+Proposed Solution > Layer 1: Folder intake (version 1 scope)
+
+---
+
+# #52: [49/51] Reproduction gate and ingestion failure report
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/52
+- **State:** OPEN
+- **Milestone:** M1 - Foundations
+- **Labels:** intake
+
+## Summary
+Before any audit budget is spent, we run the pipeline once on the manifest's split and check that the claimed score is reproduced. If it is not, we stop and explain why. This is the core gate. It runs in both Folder Mode and Manifest Mode.
+
+## Why this matters
+Auditing code that cannot reproduce its own claim wastes the budget and gives results nobody can trust. The gate makes that failure early and visible. Every audit needs it, so it is built with the foundations and not with Folder Mode.
+
+## What we are building
+* Run the pipeline once on the manifest's split and compare the result with the claimed score. The tolerance is not fixed. It comes from the seed-to-seed spread described in #4.
+* If it matches, the audit starts. If not, stop and write an ingestion failure report: what was run, the reproduced score, the claimed score, the difference, and likely reasons (different seed, library version, missing split, wrong score type or "yes" class).
+* A missing claimed score stops the audit with a clear message. In Folder Mode the person can type it in (see #53).
+* The time spent is logged as the "intake and reproduction" timer.
+* The agent loop (#28) runs this gate first.
+* Return and record the gate's exact measured 100%-size `prepare` and `fit` timings (including its seed runs for dynamic tolerance) so the cost model (#5) reuses them directly without running extra small samples after the gate.
+* Run a second seed only if the first run misses the tolerance floor (see #4). A gate that passes on its first run costs one full-size run.
+
+## Checklist
+- [ ] Implement the gate using the tolerance from #4
+- [ ] Write the ingestion failure report with the likely reasons
+- [ ] Stop with a clear message when the claimed score is missing
+- [ ] Log the time as the "intake and reproduction" timer
+- [ ] Test a matching case, a changed seed, a wrong score type and a missing claim
+- [ ] Test it on cases built from manifests (Manifest Mode)
+- [ ] Record and return the measured 100%-size `prepare` and `fit` timings for reuse by the cost model (#5)
+- [ ] Run the second seed only when the first run misses the floor
+
+## Files and folders
+* `src/sneak_peek/gate.py` (will be created)
+* `tests/test_gate.py` (will be created)
+
+## Done when
+A matching case passes. A case with a changed seed, a wrong score type and a missing claim each stop with a clear report. The time is logged. It works from a manifest alone, with no Folder Mode code. The measured 100%-size `prepare` and `fit` timings are returned for reuse by the cost model.
+
+## Not in this issue
+* Folder Mode extras: intake-specific failure reasons and typing in a missing claim (#53).
+* Building the pipeline adapter (#51).
+
+## Depends on and unlocks
+Depends on: [#1](https://github.com/Arya756/sneak-peek/issues/1), [#3](https://github.com/Arya756/sneak-peek/issues/3), [#4](https://github.com/Arya756/sneak-peek/issues/4)
+Unlocks: [#28](https://github.com/Arya756/sneak-peek/issues/28), [#53](https://github.com/Arya756/sneak-peek/issues/53)
+
+## PRD reference
+Proposed Solution > Layer 1: Folder intake (the reproduction gate); Proposed Solution > How the agent works
+
+---
+
+# #53: [50/51] The init command: draft the manifest and confirm it with the person
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/53
+- **State:** OPEN
+- **Milestone:** M8 - Folder Mode (intake)
+- **Labels:** intake
+
+## Summary
+We add `sneak-peek init <project folder>`. It scans the project, finds the roles, builds the adapter, shows every field as found, guessed or missing, and asks the person to confirm or fix it.
+
+## Why this matters
+Full automation would hide guesses. The agreed design is: fill in, then confirm. The person sees what was found and how, fixes what is wrong, and types in what only they know, such as who the model is for.
+
+## What we are building
+* Run the scan (#48), the role finder (#49) and the adapter (#51), and print a table: field, value and how it was found (`found_in_code`, `found_in_docs`, `missing`).
+* Ask for the missing or unconfirmed fields: who the model is for, the same-person-or-item column, the date column, the claimed score, and the column timing descriptions. Fields the person fills in get the source `user_confirmed`.
+* Write the final `audit_manifest.json`, then run the reproduction gate (#52).
+* Project code runs only with `--trust` (#50). A `--yes` option accepts values that were found with evidence, and never accepts a guessed value.
+* Then `sneak-peek audit audit_manifest.json` runs the audit as in #30.
+* Folder Mode extras for the reproduction gate (#52): when the gate fails, add the intake-specific reasons (a guessed split, an adapter built from a script pattern, a missing claim), and let the person type in a missing claimed score.
+* Before running the audit, show the same `--estimate` time breakdown interactively (estimated total, quick-check time, retraining-check range) and let the user pick a preset (`quick` 25%, `standard` 40% default, `thorough` 60%, `full` 100%) or custom limit. Skip the prompt, inform the user, and run `full` when below the small-data threshold in settings.
+* After the gate runs, show the final seconds for the chosen preset before the audit starts.
+
+## Checklist
+- [ ] Add the `init` command and the table of found, guessed and missing fields
+- [ ] Ask for missing fields and mark them `user_confirmed`
+- [ ] Write the manifest and run the reproduction gate
+- [ ] Require `--trust` before running project code
+- [ ] Add `--yes` that never accepts guessed values
+- [ ] Test on a fake project end to end
+- [ ] Add the Folder Mode usage example to the README
+- [ ] Add the intake-specific gate failure reasons and the typed-in claimed score
+- [ ] Show the interactive time-estimate preview and budget preset prompt (skipping to `full` on small data)
+- [ ] Show the final seconds for the chosen preset after the gate
+
+## Files and folders
+* `src/sneak_peek/cli.py` (updated)
+* `src/sneak_peek/intake/confirm.py` (will be created)
+* `tests/test_init_command.py` (will be created)
+* `README.md` (updated: Folder Mode usage)
+
+## Done when
+On a fake project `init` writes a manifest with correct sources, asks for the missing fields, refuses to run code without `--trust`, and the audit then runs from the manifest. `init` displays the interactive estimate preview and budget prompt, or informs the user and runs `full` on small data.
+
+## Not in this issue
+* Measuring how accurate the intake is (#54).
+
+## Depends on and unlocks
+Depends on: [#30](https://github.com/Arya756/sneak-peek/issues/30), [#48](https://github.com/Arya756/sneak-peek/issues/48), [#49](https://github.com/Arya756/sneak-peek/issues/49), [#51](https://github.com/Arya756/sneak-peek/issues/51), [#52](https://github.com/Arya756/sneak-peek/issues/52)
+Unlocks: [#54](https://github.com/Arya756/sneak-peek/issues/54)
+
+## PRD reference
+Proposed Solution > Two ways to run it; Proposed Solution > Layer 1: Folder intake
+
+---
+
+# #54: [51/51] Track B: folder intake stress test on 5 to 10 messy projects
+
+- **URL:** https://github.com/Arya756/sneak-peek/issues/54
+- **State:** OPEN
+- **Milestone:** M8 - Folder Mode (intake)
+- **Labels:** intake
+
+## Summary
+We measure how well Folder Mode works on 5 to 10 real or synthetic project folders, separately from the main benchmark.
+
+## Why this matters
+The main benchmark (Track A) uses clean manifests, so folder-reading mistakes never mix with the agent-versus-baseline results. Folder Mode is a product feature and needs its own honest numbers.
+
+## What we are building
+* 5 to 10 project folders: some clean, some messy (several data files, no README, a missing claim, an unusual layout). Real ones from public repositories, or built by us. Each has a hand-written answer: the correct value of every manifest field, or `null` where it cannot be known.
+* Per field count: correct, wrong, correctly `null` and wrongly `null`. Count wrong values that are not `null` (guesses) separately, because they are the dangerous ones.
+* The reproduction gate pass rate and the reasons for failures.
+* Report under a "Track B" heading in `docs/results.md`, separate from Track A.
+
+## Checklist
+- [ ] Collect or build 5 to 10 project folders
+- [ ] Write the correct manifest for each by hand
+- [ ] Score every field: correct, wrong, correctly null, wrongly null
+- [ ] Count wrong non-null values (guesses) separately
+- [ ] Report the gate pass rate and the failure reasons
+- [ ] Add the Track B section to `docs/results.md`
+
+## Files and folders
+* `src/sneak_peek/intake/eval.py` (will be created)
+* `tests/fixtures/projects/` (updated)
+* `docs/results.md` (updated: Track B section)
+
+## Done when
+Track B numbers are reported per field, with wrong guesses and gate failures listed, separately from the Track A results.
+
+## Not in this issue
+* The Track A results (#38).
+
+## Depends on and unlocks
+Depends on: [#38](https://github.com/Arya756/sneak-peek/issues/38), [#53](https://github.com/Arya756/sneak-peek/issues/53)
+Unlocks: Nothing. This is a final issue.
+
+## PRD reference
+Proposed Solution > How we will test it (Track B)
