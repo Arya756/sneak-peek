@@ -42,3 +42,27 @@ def test_bad_sample_fractions_are_rejected(fractions):
 def test_gate_needs_at_least_two_seeds():
     with pytest.raises(ValidationError):
         Settings.model_validate({"checks": {"enabled": []}, "metric": {"claim_seeds": 1}})
+
+
+def test_presets_match_the_prd():
+    budget = load_settings().budget
+    assert budget.presets == {"quick": 0.25, "standard": 0.40, "thorough": 0.60, "full": 1.00}
+    assert budget.default_preset == "standard"
+    assert budget.sweep_levels == sorted(budget.presets.values())
+    assert budget.auto_full_below_seconds == 30
+
+
+def test_sweep_levels_must_match_the_presets():
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"checks": {"enabled": []}, "budget": {"sweep_levels": [0.5]}})
+
+
+def test_default_preset_must_exist():
+    with pytest.raises(ValidationError):
+        Settings.model_validate({"checks": {"enabled": []}, "budget": {"default_preset": "nope"}})
+
+
+def test_check_4_starting_values():
+    shuffles = load_settings().checks.shuffled_answers
+    assert shuffles["n_shuffles"] == 10
+    assert shuffles["early_stop_after"] == 5

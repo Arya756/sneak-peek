@@ -42,11 +42,24 @@ class BudgetSettings(BaseModel):
     seconds: float | None = None
     reserve_for_final_refit: bool = True
     sweep_levels: list[float] = [0.25, 0.40, 0.60, 1.00]
+    presets: dict[str, float] = {"quick": 0.25, "standard": 0.40, "thorough": 0.60, "full": 1.00}
+    default_preset: str = "standard"
+    auto_full_below_seconds: float = Field(30, ge=0)
 
     @model_validator(mode="after")
     def _seconds_needed(self) -> BudgetSettings:
         if self.mode == "seconds" and not self.seconds:
             raise ValueError("budget.seconds is required when budget.mode is 'seconds'")
+        return self
+
+    @model_validator(mode="after")
+    def _presets_are_consistent(self) -> BudgetSettings:
+        if any(not 0 < share <= 1 for share in self.presets.values()):
+            raise ValueError("every preset must be a share between 0 and 1")
+        if self.default_preset not in self.presets:
+            raise ValueError("budget.default_preset must be one of budget.presets")
+        if self.sweep_levels != sorted(self.presets.values()):
+            raise ValueError("budget.sweep_levels must equal the preset values (increasing)")
         return self
 
 
